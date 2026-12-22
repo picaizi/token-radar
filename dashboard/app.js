@@ -37,8 +37,8 @@
   // The model in one function: the page recomputes a row from the snapshot figures and the sandbox
   // weights, so the page's code and the board's data are visibly the same arithmetic.
   function impliedOf(row, model) {
-    var m = model || DATA.model;
-    var mult = (row.multiple || 0) * (model && model.scale ? model.scale : 1);
+    var m = DATA.model;
+    var mult = (row.multiple || 0) * (model && model.scale !== undefined ? model.scale : 1);
     var growth = Math.min(m.growth_cap, Math.max(m.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
     var growthMult = 1 + (growth / 100) * (model && model.growth !== undefined ? model.growth : m.growth_weight);
     var age = row.age_days === null || row.age_days === undefined ? m.unknown_age_days : row.age_days;
@@ -227,41 +227,106 @@
     );
   }
 
+  var ui = {};
+
+  function countText() {
+    return state.tab === 'pre-token'
+      ? filteredRows().length + ' rows shown' + (sandbox.active ? ' · sandbox values' : '')
+      : DATA.live.length + ' live-token protocols';
+  }
+  function updateCount() {
+    if (ui.count) ui.count.textContent = countText();
+  }
+  function updateControls() {
+    if (ui.search && ui.search.value !== state.q) ui.search.value = state.q;
+    if (ui.category && ui.category.value !== state.category) ui.category.value = state.category;
+    if (ui.chain && ui.chain.value !== state.chain) ui.chain.value = state.chain;
+    if (ui.wl && ui.wl.checked !== state.watchlist) ui.wl.checked = state.watchlist;
+    if (ui.pre) ui.pre.setAttribute('aria-pressed', state.tab === 'pre-token' ? 'true' : 'false');
+    if (ui.live) ui.live.setAttribute('aria-pressed', state.tab === 'live' ? 'true' : 'false');
+    updateCount();
+  }
+  function updatePodium() {
+    if (!ui.podiumSlot) return;
+    ui.podiumSlot.hidden = state.tab !== 'pre-token';
+    if (state.tab !== 'pre-token') return;
+    ui.podiumSlot.textContent = '';
+    ui.podiumSlot.appendChild(podium());
+  }
+  function updateTable(focusSortLabel) {
+    if (!ui.tableSlot) return;
+    ui.tableSlot.textContent = '';
+    ui.tableSlot.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
+    if (focusSortLabel) {
+      var btns = ui.tableSlot.querySelectorAll('th button[data-sort-label]');
+      for (var i = 0; i < btns.length; i++) {
+        if (btns[i].getAttribute('data-sort-label') === focusSortLabel) {
+          btns[i].focus();
+          break;
+        }
+      }
+    }
+  }
+  function updateResults(focusSortLabel) {
+    updateCount();
+    updateTable(focusSortLabel);
+  }
+  function syncTab() {
+    updateControls();
+    updatePodium();
+    if (ui.modelSlot) ui.modelSlot.hidden = state.tab !== 'pre-token';
+    updateTable();
+  }
+
   function controls() {
     var categories = Array.from(new Set(DATA.rows.map(function (r) { return r.category || 'Other'; }))).sort();
     var chains = Array.from(new Set(DATA.rows.reduce(function (all, r) { return all.concat(r.chains || []); }, []))).sort();
     var search = el('input', { type: 'search', id: 'q', placeholder: 'Search name, category or chain', value: state.q, 'aria-label': 'Search the board' });
-    search.addEventListener('input', function () { state.q = search.value; writeHash(); render(); });
+    search.addEventListener('input', function () { state.q = search.value; writeHash(); updateResults(); });
     var select = el('select', { id: 'category', 'aria-label': 'Filter by category' },
       el('option', { value: 'all', text: 'All categories' }),
       categories.map(function (c) { return el('option', { value: c, text: c, selected: c === state.category ? 'selected' : null }); })
     );
-    select.addEventListener('change', function () { state.category = select.value; writeHash(); render(); });
+    select.addEventListener('change', function () { state.category = select.value; writeHash(); updateResults(); });
     var chainSelect = el('select', { id: 'chain', 'aria-label': 'Filter by chain' },
       el('option', { value: 'all', text: 'All chains' }),
       chains.map(function (c) { return el('option', { value: c, text: c, selected: c === state.chain ? 'selected' : null }); })
     );
-    chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(); render(); });
-    var wl = el('label', { class: 'check' },
-      el('input', { type: 'checkbox', id: 'wl', checked: state.watchlist ? 'checked' : null }),
-      'Watchlist only'
-    );
-    wl.querySelector('input').addEventListener('change', function (e) { state.watchlist = e.target.checked; writeHash(); render(); });
-    var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; render(); } });
-    var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; render(); } });
+    chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(); updateResults(); });
+    var wlInput = el('input', { type: 'checkbox', id: 'wl', checked: state.watchlist ? 'checked' : null });
+    wlInput.addEventListener('change', function (e) { state.watchlist = e.target.checked; writeHash(); updateResults(); });
+    var wl = el('label', { class: 'check' }, wlInput, 'Watchlist only');
+    var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { if (state.tab === 'pre-token') return; state.tab = 'pre-token'; syncTab(); } });
+    var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { if (state.tab === 'live') return; state.tab = 'live'; syncTab(); } });
+    var count = el('span', { class: 'count', text: countText() });
+    ui.search = search;
+    ui.category = select;
+    ui.chain = chainSelect;
+    ui.wl = wlInput;
+    ui.pre = pre;
+    ui.live = live;
+    ui.count = count;
     return el('div', { class: 'controls' },
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
       el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
       wl,
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
-      el('span', { class: 'count', text: state.tab === 'pre-token' ? filteredRows().length + ' rows shown' + (sandbox.active ? ' · sandbox values' : '') : DATA.live.length + ' live-token protocols' })
+      count
     );
   }
 
   function sortHeader(key, label) {
     return el('th', { scope: 'col' },
-      el('button', { type: 'button', onclick: function () { if (state.sort === key) state.dir = -state.dir; else { state.sort = key; state.dir = -1; } render(); } },
+      el('button', {
+        type: 'button',
+        'data-sort-label': label,
+        onclick: function () {
+          if (state.sort === key) state.dir = -state.dir;
+          else { state.sort = key; state.dir = -1; }
+          updateTable(label);
+        }
+      },
         label,
         state.sort === key ? el('span', { 'aria-hidden': 'true', text: state.dir < 0 ? ' v' : ' ^' }) : null
       )
@@ -274,7 +339,7 @@
       return el('div', { class: 'panel' }, el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
         el('p', { text: 'Clear the search or pick another category to see the board again.' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.watchlist = false; writeHash(); render(); } })
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.watchlist = false; writeHash(); updateControls(); updateResults(); } })
       ));
     }
     var max = Math.max.apply(null, list.map(function (r) { return shownValue(r); })) || 1;
@@ -373,25 +438,29 @@
           );
         }))
       ) : null,
-      el('div', { class: 'sandbox' },
-        el('h3', { text: 'Model sandbox: change the weights, watch the board re-rank' }),
-        el('label', null, 'Multiple scale',
-          el('input', { type: 'range', min: '0.5', max: '2', step: '0.1', value: String(sandbox.scale), 'aria-label': 'Multiple scale' }),
-          el('output', { text: sandbox.scale.toFixed(1) + 'x' })
-        ),
-        el('label', null, 'Growth weight',
-          el('input', { type: 'range', min: '0', max: '1', step: '0.1', value: String(sandbox.growth), 'aria-label': 'Growth weight' }),
-          el('output', { text: sandbox.growth.toFixed(1) })
-        ),
-        el('label', null, 'Maturity range',
-          el('input', { type: 'range', min: '0', max: '0.6', step: '0.1', value: String(sandbox.maturity), 'aria-label': 'Maturity range' }),
-          el('output', { text: sandbox.maturity.toFixed(1) })
-        ),
-        el('div', { class: 'row' },
-          el('button', { class: 'button', type: 'button', text: 'Reset to the board model', onclick: function () { sandbox.scale = 1; sandbox.growth = DATA.model.growth_weight; sandbox.maturity = DATA.model.maturity_range; sandbox.active = false; render(); } }),
-          el('span', { class: 'sub', text: sandbox.active ? 'Sandbox values shown: the board\u2019s ranks are unchanged in board.json.' : 'Move a slider to try other weights.' })
-        )
-      ),
+      (function () {
+        var scaleIn = el('input', { type: 'range', min: '0.5', max: '2', step: '0.1', value: String(sandbox.scale), 'aria-label': 'Multiple scale' });
+        var scaleOut = el('output', { text: sandbox.scale.toFixed(1) + 'x' });
+        var growthIn = el('input', { type: 'range', min: '0', max: '1', step: '0.1', value: String(sandbox.growth), 'aria-label': 'Growth weight' });
+        var growthOut = el('output', { text: sandbox.growth.toFixed(1) });
+        var matIn = el('input', { type: 'range', min: '0', max: '0.6', step: '0.1', value: String(sandbox.maturity), 'aria-label': 'Maturity range' });
+        var matOut = el('output', { text: sandbox.maturity.toFixed(1) });
+        var note = el('span', { class: 'sub', text: sandbox.active ? 'Sandbox values shown: the board\u2019s ranks are unchanged in board.json.' : 'Move a slider to try other weights.' });
+        scaleIn.addEventListener('input', function (e) { sandbox.scale = parseFloat(e.target.value); sandbox.active = true; updateSandbox(); });
+        growthIn.addEventListener('input', function (e) { sandbox.growth = parseFloat(e.target.value); sandbox.active = true; updateSandbox(); });
+        matIn.addEventListener('input', function (e) { sandbox.maturity = parseFloat(e.target.value); sandbox.active = true; updateSandbox(); });
+        ui.sandbox = { scaleIn: scaleIn, scaleOut: scaleOut, growthIn: growthIn, growthOut: growthOut, matIn: matIn, matOut: matOut, note: note };
+        return el('div', { class: 'sandbox' },
+          el('h3', { text: 'Model sandbox: change the weights, watch the board re-rank' }),
+          el('label', null, 'Multiple scale', scaleIn, scaleOut),
+          el('label', null, 'Growth weight', growthIn, growthOut),
+          el('label', null, 'Maturity range', matIn, matOut),
+          el('div', { class: 'row' },
+            el('button', { class: 'button', type: 'button', text: 'Reset to the board model', onclick: function () { sandbox.scale = 1; sandbox.growth = DATA.model.growth_weight; sandbox.maturity = DATA.model.maturity_range; sandbox.active = false; updateSandbox(); } }),
+            note
+          )
+        );
+      })(),
       el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. The early radar is every rankable pre-token protocol below the watchlist floor, and the live-token protocols are set aside with their market caps shown.' })
     );
   }
@@ -465,25 +534,39 @@
     }
   }
 
+  function updateSandbox() {
+    if (ui.sandbox) {
+      if (ui.sandbox.scaleIn.value !== String(sandbox.scale)) ui.sandbox.scaleIn.value = String(sandbox.scale);
+      if (ui.sandbox.growthIn.value !== String(sandbox.growth)) ui.sandbox.growthIn.value = String(sandbox.growth);
+      if (ui.sandbox.matIn.value !== String(sandbox.maturity)) ui.sandbox.matIn.value = String(sandbox.maturity);
+      ui.sandbox.scaleOut.textContent = sandbox.scale.toFixed(1) + 'x';
+      ui.sandbox.growthOut.textContent = sandbox.growth.toFixed(1);
+      ui.sandbox.matOut.textContent = sandbox.maturity.toFixed(1);
+      ui.sandbox.note.textContent = sandbox.active ? 'Sandbox values shown: the board\u2019s ranks are unchanged in board.json.' : 'Move a slider to try other weights.';
+    }
+    updatePodium();
+    updateCount();
+    updateTable();
+  }
+
   function render() {
     app.textContent = '';
+    ui = {};
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
     shell.appendChild(lede());
-    if (state.tab === 'pre-token') shell.appendChild(podium());
+    ui.podiumSlot = el('div');
+    shell.appendChild(ui.podiumSlot);
     shell.appendChild(controls());
-    shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
-    if (state.tab === 'pre-token') shell.appendChild(modelPanel());
+    ui.tableSlot = el('div');
+    shell.appendChild(ui.tableSlot);
+    ui.modelSlot = el('div');
+    ui.modelSlot.appendChild(modelPanel());
+    shell.appendChild(ui.modelSlot);
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');
     if (!dialog.isConnected) app.appendChild(dialog);
-    // Wire the sandbox sliders after the panel is in the document.
-    var ranges = app.querySelectorAll('.sandbox input[type="range"]');
-    if (ranges.length === 3) {
-      ranges[0].addEventListener('input', function (e) { sandbox.scale = parseFloat(e.target.value); sandbox.active = true; render(); });
-      ranges[1].addEventListener('input', function (e) { sandbox.growth = parseFloat(e.target.value); sandbox.active = true; render(); });
-      ranges[2].addEventListener('input', function (e) { sandbox.maturity = parseFloat(e.target.value); sandbox.active = true; render(); });
-    }
+    syncTab();
     if (state.selected) openDetail(state.selected);
   }
 
